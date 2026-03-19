@@ -1,6 +1,6 @@
 # Xian Content-Sentiment Tourism Recsys
 
-基于内容与情感分析的西安旅游景点推荐系统（融合多项目能力）的实现仓库。
+基于内容与情感分析的西安旅游景点推荐系统的实现仓库。
 
 ## 目标
 
@@ -14,6 +14,7 @@
 
 - `项目设计文档.md`：完整项目设计与论文映射
 - `requirements.txt`：依赖
+- `.env.example`：环境变量模板（AK/DB/API Key）
 - `src/`：核心代码
   - `data_pipeline.py`：多源数据融合与统一 schema
   - `feature_pipeline.py`：内容与情感特征
@@ -21,6 +22,9 @@
   - `ai_service.py`：AI 解释与行程规划
   - `api.py`：FastAPI 服务
   - `evaluation.py`：离线评估
+  - `collectors/`：多源数据采集器（携程/去哪儿/百度POI/rec_sys）
+- `scripts/collect_data.py`：执行采集链路
+- `数据采集链路与资源清单.md`：资源申请与配置说明
 
 ## 快速开始
 
@@ -30,22 +34,37 @@
 pip install -r requirements.txt
 ```
 
-2. 启动 API
+2. 执行数据采集
+
+```bash
+python scripts/collect_data.py
+```
+
+3. 启动 API
 
 ```bash
 uvicorn src.api:app --reload --port 8010
 ```
 
-3. 访问文档
+4. 访问文档
 
 - `http://127.0.0.1:8010/docs`
 
-## 数据来源建议
+## 数据来源
 
-- 去哪儿景区与评论（复用已有 Scrapy/requests 脚本）
-- 携程景点接口数据
-- 百度地图西安 POI
-- 站内用户评分/收藏/评论行为
+- 去哪儿景区数据（在线采集 + 旧项目兜底）
+- 携程景点接口数据（在线采集 + 旧项目兜底）
+- 百度地图西安 POI（需配置 `BAIDU_MAP_AK`）
+- rec_sys 用户评分行为（需配置 MySQL 连接）
+
+## 资源配置（AK / API Key）
+
+- 采集和密钥配置详见：`数据采集链路与资源清单.md`
+- 先复制模板：`cp .env.example .env`
+- 至少建议配置：
+  - `BAIDU_MAP_AK`（百度 POI）
+  - `RECSYS_DB_*`（rec_sys 行为数据）
+  - `LLM_API_KEY`（AI 解释，非必需）
 
 ## 声明
 

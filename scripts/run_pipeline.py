@@ -13,9 +13,17 @@ if str(PROJECT_ROOT) not in sys.path:
 from src.data_pipeline import MultiSourceIntegrator
 from src.feature_pipeline import FeaturePipeline
 from src.recommender import HybridRecommender
+from src.collectors import CollectorConfig, CollectorManager
 
 
 def main() -> None:
+    manager = CollectorManager(CollectorConfig())
+    collected = manager.run_all()
+    if collected:
+        print(f"[0/3] Collected sources: {', '.join(collected.keys())}")
+    else:
+        print("[0/3] No online source collected, fallback to existing local CSV files.")
+
     integrator = MultiSourceIntegrator()
     export = integrator.export()
     spot_df = pd.read_csv(export["spots"])

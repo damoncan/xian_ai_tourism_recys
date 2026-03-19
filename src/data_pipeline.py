@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
@@ -106,9 +106,13 @@ class UnifiedReview(BaseModel):
 
 @dataclass
 class IntegrationPaths:
-    ctrip_csv: Path = WORKSPACE_DIR / "携程旅行旅游景点数据分析" / "携程旅行旅游景点数据分析" / "data" / "data_pro.csv"
-    qunar_csv: Path = WORKSPACE_DIR / "旅游推荐系统" / "016-旅游推荐系统" / "spider" / "spider" / "newtempData.csv"
-    xian_poi_csv: Path = WORKSPACE_DIR / "Django_pyecharts_scrapy-main" / "xian_poi" / "数据处理" / "warehouse_xian_poi.csv"
+    ctrip_csv: Path = SETTINGS.output_dir / "raw" / "ctrip_raw.csv"
+    qunar_csv: Path = SETTINGS.output_dir / "raw" / "qunar_raw.csv"
+    xian_poi_csv: Path = SETTINGS.output_dir / "raw" / "baidu_poi_raw.csv"
+    recsys_tourist_csv: Path = SETTINGS.output_dir / "raw" / "recsys_tourist_raw.csv"
+    ctrip_fallback_csv: Path = WORKSPACE_DIR / "携程旅行旅游景点数据分析" / "携程旅行旅游景点数据分析" / "data" / "data_pro.csv"
+    qunar_fallback_csv: Path = WORKSPACE_DIR / "旅游推荐系统" / "016-旅游推荐系统" / "spider" / "spider" / "newtempData.csv"
+    xian_poi_fallback_csv: Path = WORKSPACE_DIR / "Django_pyecharts_scrapy-main" / "xian_poi" / "数据处理" / "warehouse_xian_poi.csv"
 
 
 class MultiSourceIntegrator:
@@ -116,10 +120,14 @@ class MultiSourceIntegrator:
         self.paths = paths or IntegrationPaths()
 
     def load_sources(self) -> list[pd.DataFrame]:
+        ctrip_path = self.paths.ctrip_csv if self.paths.ctrip_csv.exists() else self.paths.ctrip_fallback_csv
+        qunar_path = self.paths.qunar_csv if self.paths.qunar_csv.exists() else self.paths.qunar_fallback_csv
+        poi_path = self.paths.xian_poi_csv if self.paths.xian_poi_csv.exists() else self.paths.xian_poi_fallback_csv
         return [
-            self._load_ctrip(self.paths.ctrip_csv),
-            self._load_qunar(self.paths.qunar_csv),
-            self._load_xian_poi(self.paths.xian_poi_csv),
+            self._load_ctrip(ctrip_path),
+            self._load_qunar(qunar_path),
+            self._load_xian_poi(poi_path),
+            self._load_recsys_tourist(self.paths.recsys_tourist_csv),
         ]
 
     def _load_ctrip(self, path: Path) -> pd.DataFrame:
@@ -190,6 +198,30 @@ class MultiSourceIntegrator:
                 "comment_count": pd.to_numeric(df.get("comment_num", 0), errors="coerce").fillna(0).astype(int),
                 "heat": pd.to_numeric(df.get("overall_rating", np.nan), errors="coerce"),
                 "category": df.get("poi_category", ""),
+            }
+        )
+        return keep
+
+    def _load_recsys_tourist(self, path: Path) -> pd.DataFrame:
+        if not path.exists():
+            return pd.DataFrame()
+        df = pd.read_csv(path)
+        keep = pd.DataFrame(
+            {
+                "name": df.get("title", ""),
+                "district": "西安",
+                "address": df.get("address", ""),
+                "latitude": np.nan,
+                "longitude": np.nan,
+                "tags": df.get("level", ""),
+                "intro": df.get("intro", ""),
+                "source": "rec_sys",
+                "source_id": df.get("id", "").astype(str) if "id" in df else df.index.astype(str),
+                "price": pd.to_numeric(df.get("price", np.nan), errors="coerce"),
+                "score": np.nan,
+                "comment_count": pd.to_numeric(df.get("rate_num", 0), errors="coerce").fillna(0).astype(int),
+                "heat": pd.to_numeric(df.get("sump", np.nan), errors="coerce"),
+                "category": df.get("level", ""),
             }
         )
         return keep

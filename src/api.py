@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 from .ai_service import AITravelPlanner
+from .collectors import CollectorConfig, CollectorManager
 from .data_pipeline import MultiSourceIntegrator
 from .evaluation import build_baseline_predictions, evaluate_model
 from .feature_pipeline import FeaturePipeline
@@ -77,18 +78,24 @@ def dashboard() -> str:
 </head>
 <body>
   <h2>西安旅游推荐系统 Demo</h2>
-  <p>流程：先构建数据管道，再查看推荐与 AI 行程结果。</p>
+  <p>流程：先采集数据，再构建数据管道，最后查看推荐与 AI 行程结果。</p>
   <div>
-    <button onclick="buildPipeline()">1) 构建管道</button>
+    <button onclick="collectData()">1) 采集数据</button>
+    <button onclick="buildPipeline()">2) 构建管道</button>
   </div>
   <div>
     <input id="userId" placeholder="user_id" value="u1"/>
     <input id="district" placeholder="district(可选)" value="雁塔区"/>
-    <button onclick="getRecommend()">2) 获取推荐</button>
-    <button onclick="getPlan()">3) 生成AI行程</button>
+    <button onclick="getRecommend()">3) 获取推荐</button>
+    <button onclick="getPlan()">4) 生成AI行程</button>
   </div>
   <pre id="output"></pre>
   <script>
+    async function collectData() {
+      const res = await fetch('/collect/run', { method: 'POST' });
+      const data = await res.json();
+      document.getElementById('output').textContent = JSON.stringify(data, null, 2);
+    }
     async function buildPipeline() {
       const res = await fetch('/pipeline/build', { method: 'POST' });
       const data = await res.json();
@@ -146,6 +153,13 @@ def build_pipeline() -> dict[str, Any]:
         "feature_rows": int(len(feature_df)),
         "artifacts": {k: str(v) for k, v in {**export_paths, **feature_paths}.items()},
     }
+
+
+@app.post("/collect/run")
+def collect_run() -> dict[str, Any]:
+    manager = CollectorManager(CollectorConfig())
+    outputs = manager.run_all()
+    return {"message": "collect finished", "outputs": {k: str(v) for k, v in outputs.items()}}
 
 
 @app.post("/recommend")
