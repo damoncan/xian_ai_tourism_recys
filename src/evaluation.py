@@ -96,7 +96,11 @@ def build_baseline_predictions(
     df = spot_df.copy()
     if mode == "popularity":
         score_col = "popularity_score" if "popularity_score" in df.columns else "score"
-        df["_rank_score"] = pd.to_numeric(df.get(score_col, 0), errors="coerce").fillna(0.0)
+        if score_col in df.columns:
+            rank_source = df[score_col]
+        else:
+            rank_source = pd.Series([0.0] * len(df), index=df.index)
+        df["_rank_score"] = pd.to_numeric(rank_source, errors="coerce").fillna(0.0)
     elif mode == "random":
         df["_rank_score"] = np.random.rand(len(df))
     else:

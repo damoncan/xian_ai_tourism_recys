@@ -91,13 +91,13 @@ class FeaturePipeline:
 
         df = spot_df.copy()
         text_col = (
-            df.get("name", "").fillna("").astype(str)
+            self._get_series(df, "name", "").fillna("").astype(str)
             + " "
-            + df.get("intro", "").fillna("").astype(str)
+            + self._get_series(df, "intro", "").fillna("").astype(str)
             + " "
-            + df.get("category", "").fillna("").astype(str)
+            + self._get_series(df, "category", "").fillna("").astype(str)
             + " "
-            + df.get("tags", "").fillna("").astype(str)
+            + self._get_series(df, "tags", "").fillna("").astype(str)
         )
         df["text_clean"] = text_col.map(clean_text)
         df["tokens"] = df["text_clean"].map(lambda x: tokenize(x))
@@ -130,6 +130,12 @@ class FeaturePipeline:
             axis=1,
         )
         return feature_df, tfidf_matrix.toarray()
+
+    @staticmethod
+    def _get_series(df: pd.DataFrame, column: str, default: object) -> pd.Series:
+        if column in df.columns:
+            return df[column]
+        return pd.Series([default] * len(df), index=df.index)
 
     @staticmethod
     def _normalize(series: pd.Series) -> pd.Series:

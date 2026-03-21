@@ -139,7 +139,11 @@ class HybridRecommender:
         return {row["spot_id"]: float(base.iloc[i]) for i, row in self.spot_df.reset_index(drop=True).iterrows()}
 
     def _novelty_scores(self) -> dict[str, float]:
-        pop = pd.to_numeric(self.feature_df.get("popularity_score", 0), errors="coerce").fillna(0.0)
+        if "popularity_score" in self.feature_df.columns:
+            popularity_raw = self.feature_df["popularity_score"]
+        else:
+            popularity_raw = pd.Series([0.0] * len(self.feature_df), index=self.feature_df.index)
+        pop = pd.to_numeric(popularity_raw, errors="coerce").fillna(0.0)
         novelty = 1 - self._normalize_series(pop)
         return {self.feature_df.iloc[i]["spot_id"]: float(novelty.iloc[i]) for i in range(len(self.feature_df))}
 
