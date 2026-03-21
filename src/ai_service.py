@@ -79,18 +79,24 @@ class AITravelPlanner:
         )
 
     def _fallback_plan(self, recommendations: list[dict[str, Any]], constraints: dict[str, Any]) -> AIPlanResponse:
-        days = int(constraints.get("days", 2))
+        days = max(1, int(constraints.get("days", 2)))
         budget = float(constraints.get("budget", 1200))
-        picks = recommendations[: max(1, min(len(recommendations), days * 2))]
+        picks = recommendations[: days * 2]
         explanations = [
             {"spot_name": x.get("name", ""), "reason": x.get("explanations", {}).get("reason_content", "综合匹配较高")}
             for x in picks
         ]
 
         itinerary: list[DayPlan] = []
+
+        def _pick_name(idx: int, fallback: str) -> str:
+            if 0 <= idx < len(picks):
+                return str(picks[idx].get("name", fallback))
+            return fallback
+
         for day in range(1, days + 1):
-            first = picks[(day - 1) * 2]["name"] if (day - 1) * 2 < len(picks) else "城墙景区"
-            second = picks[(day - 1) * 2 + 1]["name"] if (day - 1) * 2 + 1 < len(picks) else "回民街"
+            first = _pick_name((day - 1) * 2, "城墙景区")
+            second = _pick_name((day - 1) * 2 + 1, "回民街")
             itinerary.append(
                 DayPlan(
                     day=day,

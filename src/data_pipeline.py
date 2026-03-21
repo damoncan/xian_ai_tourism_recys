@@ -110,6 +110,7 @@ class IntegrationPaths:
     qunar_csv: Path = SETTINGS.output_dir / "raw" / "qunar_raw.csv"
     xian_poi_csv: Path = SETTINGS.output_dir / "raw" / "baidu_poi_raw.csv"
     recsys_tourist_csv: Path = SETTINGS.output_dir / "raw" / "recsys_tourist_raw.csv"
+    user_item_rating_csv: Path = SETTINGS.output_dir / "raw" / "user_item_rating_raw.csv"
     ctrip_fallback_csv: Path = WORKSPACE_DIR / "携程旅行旅游景点数据分析" / "携程旅行旅游景点数据分析" / "data" / "data_pro.csv"
     qunar_fallback_csv: Path = WORKSPACE_DIR / "旅游推荐系统" / "016-旅游推荐系统" / "spider" / "spider" / "newtempData.csv"
     xian_poi_fallback_csv: Path = WORKSPACE_DIR / "Django_pyecharts_scrapy-main" / "xian_poi" / "数据处理" / "warehouse_xian_poi.csv"
@@ -118,17 +119,48 @@ class IntegrationPaths:
 class MultiSourceIntegrator:
     def __init__(self, paths: IntegrationPaths | None = None) -> None:
         self.paths = paths or IntegrationPaths()
+        self.source_map: list[dict[str, str]] = []
 
     def load_sources(self) -> list[pd.DataFrame]:
-        ctrip_path = self.paths.ctrip_csv if self.paths.ctrip_csv.exists() else self.paths.ctrip_fallback_csv
-        qunar_path = self.paths.qunar_csv if self.paths.qunar_csv.exists() else self.paths.qunar_fallback_csv
-        poi_path = self.paths.xian_poi_csv if self.paths.xian_poi_csv.exists() else self.paths.xian_poi_fallback_csv
-        return [
-            self._load_ctrip(ctrip_path),
-            self._load_qunar(qunar_path),
-            self._load_xian_poi(poi_path),
-            self._load_recsys_tourist(self.paths.recsys_tourist_csv),
+        sources: list[pd.DataFrame] = []
+
+        ctrip_frames = [
+            self._load_ctrip(self.paths.ctrip_csv),
+            self._load_ctrip(self.paths.ctrip_fallback_csv),
         ]
+        ctrip_df = self._concat_non_empty(ctrip_frames)
+        if not ctrip_df.empty:
+            sources.append(ctrip_df)
+
+        qunar_frames = [
+            self._load_qunar(self.paths.qunar_csv),
+            self._load_qunar(self.paths.qunar_fallback_csv),
+        ]
+        qunar_df = self._concat_non_empty(qunar_frames)
+        if not qunar_df.empty:
+            sources.append(qunar_df)
+
+        poi_frames = [
+            self._load_xian_poi(self.paths.xian_poi_csv),
+            self._load_xian_poi(self.paths.xian_poi_fallback_csv),
+        ]
+        poi_df = self._concat_non_empty(poi_frames)
+        if not poi_df.empty:
+            sources.append(poi_df)
+
+        recsys_df = self._load_recsys_tourist(self.paths.recsys_tourist_csv)
+        if not recsys_df.empty:
+            sources.append(recsys_df)
+
+        return sources
+
+    @staticmethod
+    def _concat_non_empty(frames: list[pd.DataFrame]) -> pd.DataFrame:
+        useful = [x for x in frames if not x.empty]
+        if not useful:
+            return pd.DataFrame()
+        merged = pd.concat(useful, ignore_index=True)
+        return merged.drop_duplicates()
 
     def _load_ctrip(self, path: Path) -> pd.DataFrame:
         if not path.exists():
@@ -168,10 +200,13 @@ class MultiSourceIntegrator:
                 "tags": df.get("level", ""),
                 "intro": df.get("detailIntro", ""),
                 "source": "qunar",
-                "source_id": df.index.astype(str),
+                "source_id": df.get("sightId", "").astype(str) if "sightId" in df else df.index.astype(str),
                 "price": pd.to_numeric(df.get("price", np.nan), errors="coerce"),
                 "score": pd.to_numeric(df.get("score", np.nan), errors="coerce"),
-                "comment_count": pd.to_numeric(df.get("commentsLen", 0), errors="coerce").fillna(0).astype(int),
+                "comment_count": pd.to_numeric(
+                    df["commentsTotal"] if "commentsTotal" in df.columns else df.get("commentsLen", 0),
+                    errors="coerce",
+                ).fillna(0).astype(int),
                 "heat": pd.to_numeric(df.get("star", np.nan), errors="coerce"),
                 "category": df.get("level", ""),
             }
@@ -237,6 +272,7 @@ class MultiSourceIntegrator:
         raw = raw[raw["name_norm"] != ""].copy()
 
         merged_rows: list[dict] = []
+        self.source_map = []
         for row in raw.to_dict(orient="records"):
             matched_idx = self._match_existing(row, merged_rows)
             if matched_idx is None:
@@ -261,9 +297,11 @@ class MultiSourceIntegrator:
                     category=str(row.get("category", "")),
                 )
                 merged_rows.append(spot.model_dump())
+                self._append_source_map(spot_id, row)
                 continue
 
             self._merge_into(merged_rows[matched_idx], row)
+            self._append_source_map(merged_rows[matched_idx]["spot_id"], row)
 
         result = pd.DataFrame(merged_rows)
         return result
@@ -303,6 +341,51 @@ class MultiSourceIntegrator:
                 base[key] = in_num
         base["comment_count"] = max(_safe_int(base.get("comment_count")), _safe_int(incoming.get("comment_count")))
 
+    def _append_source_map(self, spot_id: str, row: dict) -> None:
+        source = str(row.get("source", "")).strip()
+        source_id = str(row.get("source_id", "")).strip()
+        if not source or not source_id:
+            return
+        self.source_map.append(
+            {
+                "spot_id": spot_id,
+                "source": source,
+                "source_id": source_id,
+                "name": str(row.get("name", "")),
+            }
+        )
+
+    def load_behavior(self, source_map_df: pd.DataFrame) -> pd.DataFrame:
+        path = self.paths.user_item_rating_csv
+        if not path.exists():
+            return pd.DataFrame(columns=["user_id", "spot_id", "rating", "rating_time", "source"])
+        rating_df = pd.read_csv(path)
+        if rating_df.empty:
+            return pd.DataFrame(columns=["user_id", "spot_id", "rating", "rating_time", "source"])
+
+        ratings = rating_df.copy()
+        ratings["source"] = ratings.get("source", "").astype(str).str.strip()
+        ratings["source_id"] = ratings.get("source_id", "").astype(str).str.strip()
+        ratings["rating"] = pd.to_numeric(ratings.get("rating", np.nan), errors="coerce")
+        ratings = ratings.dropna(subset=["rating"])
+
+        mapping = source_map_df.copy()
+        mapping["source"] = mapping["source"].astype(str).str.strip()
+        mapping["source_id"] = mapping["source_id"].astype(str).str.strip()
+        mapping = mapping.drop_duplicates(subset=["source", "source_id", "spot_id"])
+
+        merged = ratings.merge(mapping[["source", "source_id", "spot_id"]], on=["source", "source_id"], how="left")
+        merged = merged.dropna(subset=["spot_id"])
+        return pd.DataFrame(
+            {
+                "user_id": merged.get("user_id", "").astype(str),
+                "spot_id": merged.get("spot_id", "").astype(str),
+                "rating": pd.to_numeric(merged.get("rating", np.nan), errors="coerce").fillna(0.0),
+                "rating_time": merged.get("rating_time", "").astype(str),
+                "source": merged.get("source", "").astype(str),
+            }
+        )
+
     def export(self, out_dir: Path | None = None) -> dict[str, Path]:
         out = out_dir or SETTINGS.output_dir
         out.mkdir(parents=True, exist_ok=True)
@@ -310,15 +393,19 @@ class MultiSourceIntegrator:
         spots = self.build_unified_spot_table(sources)
         spots_path = out / "spot_unified.csv"
         spots.to_csv(spots_path, index=False, encoding="utf-8-sig")
+        source_map_df = pd.DataFrame(self.source_map).drop_duplicates()
+        source_map_path = out / "spot_source_map.csv"
+        source_map_df.to_csv(source_map_path, index=False, encoding="utf-8-sig")
 
         metadata = {
             "rows": int(len(spots)),
             "sources_loaded": sum(0 if df.empty else 1 for df in sources),
             "columns": list(spots.columns),
+            "source_map_rows": int(len(source_map_df)),
         }
         meta_path = out / "spot_unified_meta.json"
         meta_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
-        return {"spots": spots_path, "meta": meta_path}
+        return {"spots": spots_path, "source_map": source_map_path, "meta": meta_path}
 
 
 if __name__ == "__main__":

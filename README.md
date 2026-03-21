@@ -24,6 +24,9 @@
   - `evaluation.py`：离线评估
   - `collectors/`：多源数据采集器（携程/去哪儿/百度POI/rec_sys）
 - `scripts/collect_data.py`：执行采集链路
+- `scripts/bootstrap_env_from_keylist.py`：从 `keylist.txt` 生成 `.env`
+- `scripts/setup_mysql_windows.ps1`：Windows 自动检测/安装 MySQL 并初始化库
+- `scripts/setup_mysql_linux.sh`：Linux 自动检测/安装 MySQL 并初始化库
 - `数据采集链路与资源清单.md`：资源申请与配置说明
 
 ## 快速开始
@@ -37,7 +40,26 @@ pip install -r requirements.txt
 2. 执行数据采集
 
 ```bash
+python scripts/bootstrap_env_from_keylist.py
 python scripts/collect_data.py
+```
+
+如果只想快速建模（不重复联网采集）：
+
+```bash
+python scripts/run_pipeline.py
+```
+
+如果想边采集边建模（耗时更长）：
+
+```bash
+python scripts/run_pipeline.py --collect
+```
+
+检查是否达到论文数据量目标（>= 3w）：
+
+```bash
+python scripts/check_data_volume.py
 ```
 
 3. 启动 API
@@ -53,6 +75,7 @@ uvicorn src.api:app --reload --port 8010
 ## 数据来源
 
 - 去哪儿景区数据（在线采集 + 旧项目兜底）
+- 去哪儿评论行为（作者、评分、时间、内容）+ 携程评分统计样本自动融合到 `user_item_rating_raw.csv`
 - 携程景点接口数据（在线采集 + 旧项目兜底）
 - 百度地图西安 POI（需配置 `BAIDU_MAP_AK`）
 - rec_sys 用户评分行为（需配置 MySQL 连接）

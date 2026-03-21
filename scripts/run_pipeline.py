@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 import sys
@@ -17,16 +18,28 @@ from src.collectors import CollectorConfig, CollectorManager
 
 
 def main() -> None:
-    manager = CollectorManager(CollectorConfig())
-    collected = manager.run_all()
-    if collected:
-        print(f"[0/3] Collected sources: {', '.join(collected.keys())}")
+    parser = argparse.ArgumentParser(description="Build unified dataset, features, and recommendation sample.")
+    parser.add_argument(
+        "--collect",
+        action="store_true",
+        help="Run online collection before pipeline build (slower, needs network).",
+    )
+    args = parser.parse_args()
+
+    if args.collect:
+        manager = CollectorManager(CollectorConfig())
+        collected = manager.run_all()
+        if collected:
+            print(f"[0/3] Collected sources: {', '.join(collected.keys())}")
+        else:
+            print("[0/3] No online source collected, fallback to existing local CSV files.")
     else:
-        print("[0/3] No online source collected, fallback to existing local CSV files.")
+        print("[0/3] Skip online collection; using existing artifacts/raw or fallback datasets.")
 
     integrator = MultiSourceIntegrator()
     export = integrator.export()
     spot_df = pd.read_csv(export["spots"])
+    source_map_df = pd.read_csv(export["source_map"])
     print(f"[1/3] Unified spots: {len(spot_df)}")
 
     fp = FeaturePipeline()
@@ -34,14 +47,15 @@ def main() -> None:
     artifacts = fp.save_artifacts(feature_df, tfidf)
     print(f"[2/3] Features built: {len(feature_df)}")
 
-    behavior_df = pd.DataFrame(
-        [
-            {"user_id": "u1", "spot_id": spot_df.iloc[0]["spot_id"], "rating": 5},
-            {"user_id": "u2", "spot_id": spot_df.iloc[1]["spot_id"], "rating": 4},
-        ]
-        if len(spot_df) >= 2
-        else []
-    )
+    behavior_df = integrator.load_behavior(source_map_df)
+    if behavior_df.empty and len(spot_df) >= 2:
+        # Fallback demo data when no external rating behavior is available.
+        behavior_df = pd.DataFrame(
+            [
+                {"user_id": "u1", "spot_id": spot_df.iloc[0]["spot_id"], "rating": 5},
+                {"user_id": "u2", "spot_id": spot_df.iloc[1]["spot_id"], "rating": 4},
+            ]
+        )
     rec = HybridRecommender(spot_df=spot_df, feature_df=feature_df, tfidf_vectors=tfidf, behavior_df=behavior_df)
     sample = rec.recommend(user_id="u1", user_constraints={"district": "雁塔区"}, top_k=5)
     print(f"[3/3] Recommend sample count: {len(sample)}")

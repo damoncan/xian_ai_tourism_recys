@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -14,7 +15,9 @@ from .data_pipeline import MultiSourceIntegrator
 from .evaluation import build_baseline_predictions, evaluate_model
 from .feature_pipeline import FeaturePipeline
 from .recommender import HybridRecommender
+
 app = FastAPI(title="Xian Tourism Content-Sentiment Recsys", version="0.1.0")
+WEB_INDEX_PATH = Path(__file__).resolve().parents[1] / "web" / "index.html"
 
 
 class RecommendRequest(BaseModel):
@@ -43,6 +46,7 @@ class EvalRequest(BaseModel):
 STATE: dict[str, Any] = {
     "spot_df": pd.DataFrame(),
     "feature_df": pd.DataFrame(),
+    "behavior_df": pd.DataFrame(),
     "tfidf": np.zeros((0, 0)),
     "recommender": None,
     "planner": AITravelPlanner(),
@@ -63,70 +67,63 @@ def health() -> dict[str, str]:
 
 @app.get("/", response_class=HTMLResponse)
 def dashboard() -> str:
-    return """
-<!doctype html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <title>西安旅游推荐系统 Dashboard</title>
-  <style>
-    body { font-family: Arial, sans-serif; margin: 24px; }
-    button { margin-right: 8px; margin-top: 8px; }
-    input { margin: 6px 8px 6px 0; }
-    pre { background:#f5f5f5; padding:12px; border-radius:8px; white-space:pre-wrap; }
-  </style>
-</head>
-<body>
-  <h2>西安旅游推荐系统 Demo</h2>
-  <p>流程：先采集数据，再构建数据管道，最后查看推荐与 AI 行程结果。</p>
-  <div>
-    <button onclick="collectData()">1) 采集数据</button>
-    <button onclick="buildPipeline()">2) 构建管道</button>
-  </div>
-  <div>
-    <input id="userId" placeholder="user_id" value="u1"/>
-    <input id="district" placeholder="district(可选)" value="雁塔区"/>
-    <button onclick="getRecommend()">3) 获取推荐</button>
-    <button onclick="getPlan()">4) 生成AI行程</button>
-  </div>
-  <pre id="output"></pre>
-  <script>
-    async function collectData() {
-      const res = await fetch('/collect/run', { method: 'POST' });
-      const data = await res.json();
-      document.getElementById('output').textContent = JSON.stringify(data, null, 2);
+    if WEB_INDEX_PATH.exists():
+        return WEB_INDEX_PATH.read_text(encoding="utf-8")
+    return "<h3>Dashboard file not found.</h3>"
+
+
+@app.get("/dashboard/summary")
+def dashboard_summary() -> dict[str, Any]:
+    spot_df: pd.DataFrame = STATE["spot_df"]
+    feature_df: pd.DataFrame = STATE["feature_df"]
+    behavior_df: pd.DataFrame = STATE["behavior_df"]
+
+    if spot_df.empty:
+        return {
+            "built": False,
+            "stats": {
+                "spot_count": 0,
+                "feature_count": 0,
+                "behavior_count": 0,
+                "avg_score": 0.0,
+                "avg_sentiment": 0.0,
+            },
+            "source_distribution": [],
+            "district_top": [],
+        }
+
+    source_distribution = (
+        spot_df["source"].fillna("unknown").astype(str).value_counts().reset_index().values.tolist()
+        if "source" in spot_df.columns
+        else []
+    )
+    district_top = (
+        spot_df["district"].fillna("未知").astype(str).value_counts().head(10).reset_index().values.tolist()
+        if "district" in spot_df.columns
+        else []
+    )
+    avg_score = (
+        float(pd.to_numeric(spot_df.get("score", pd.Series(dtype=float)), errors="coerce").dropna().mean())
+        if "score" in spot_df.columns
+        else 0.0
+    )
+    avg_sentiment = (
+        float(pd.to_numeric(feature_df.get("sentiment_mean", pd.Series(dtype=float)), errors="coerce").dropna().mean())
+        if "sentiment_mean" in feature_df.columns
+        else 0.0
+    )
+    return {
+        "built": True,
+        "stats": {
+            "spot_count": int(len(spot_df)),
+            "feature_count": int(len(feature_df)),
+            "behavior_count": int(len(behavior_df)),
+            "avg_score": round(avg_score if not np.isnan(avg_score) else 0.0, 3),
+            "avg_sentiment": round(avg_sentiment if not np.isnan(avg_sentiment) else 0.0, 3),
+        },
+        "source_distribution": [{"name": x[0], "value": int(x[1])} for x in source_distribution],
+        "district_top": [{"name": x[0], "value": int(x[1])} for x in district_top],
     }
-    async function buildPipeline() {
-      const res = await fetch('/pipeline/build', { method: 'POST' });
-      const data = await res.json();
-      document.getElementById('output').textContent = JSON.stringify(data, null, 2);
-    }
-    async function getRecommend() {
-      const userId = document.getElementById('userId').value;
-      const district = document.getElementById('district').value;
-      const res = await fetch('/recommend', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ user_id: userId, top_k: 10, district: district || null })
-      });
-      const data = await res.json();
-      document.getElementById('output').textContent = JSON.stringify(data, null, 2);
-    }
-    async function getPlan() {
-      const userId = document.getElementById('userId').value;
-      const district = document.getElementById('district').value;
-      const res = await fetch('/ai/plan', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ user_id: userId, days: 2, budget: 1200, top_k: 8, district: district || null })
-      });
-      const data = await res.json();
-      document.getElementById('output').textContent = JSON.stringify(data, null, 2);
-    }
-  </script>
-</body>
-</html>
-"""
 
 
 @app.post("/pipeline/build")
@@ -134,23 +131,25 @@ def build_pipeline() -> dict[str, Any]:
     integrator = MultiSourceIntegrator()
     export_paths = integrator.export()
     spot_df = pd.read_csv(export_paths["spots"])
+    source_map_df = pd.read_csv(export_paths["source_map"])
 
     fp = FeaturePipeline()
     feature_df, tfidf = fp.build_features(spot_df)
     feature_paths = fp.save_artifacts(feature_df, tfidf)
 
-    # MVP: 用空行为表，后续可接站内评分行为
-    behavior_df = pd.DataFrame(columns=["user_id", "spot_id", "rating"])
+    behavior_df = integrator.load_behavior(source_map_df)
     rec = HybridRecommender(spot_df=spot_df, feature_df=feature_df, tfidf_vectors=tfidf, behavior_df=behavior_df)
 
     STATE["spot_df"] = spot_df
     STATE["feature_df"] = feature_df
+    STATE["behavior_df"] = behavior_df
     STATE["tfidf"] = tfidf
     STATE["recommender"] = rec
     return {
         "message": "pipeline built",
         "spot_rows": int(len(spot_df)),
         "feature_rows": int(len(feature_df)),
+        "behavior_rows": int(len(behavior_df)),
         "artifacts": {k: str(v) for k, v in {**export_paths, **feature_paths}.items()},
     }
 
