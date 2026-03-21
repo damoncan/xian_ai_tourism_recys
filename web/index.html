@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>西安旅游推荐系统平台</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+  <style>
+    body { background: #f6f8fb; }
+    .card { border: none; border-radius: 14px; box-shadow: 0 2px 12px rgba(0,0,0,.06); }
+    .title { font-weight: 700; }
+    .kpi { font-size: 1.5rem; font-weight: 700; }
+    #sourceChart, #districtChart { height: 320px; }
+    pre { background: #0f172a; color: #e2e8f0; border-radius: 10px; padding: 12px; min-height: 140px; }
+    .table-wrap { max-height: 360px; overflow: auto; }
+  </style>
+</head>
+<body>
+  <div class="container-fluid p-4">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <div>
+        <h3 class="mb-1 title">西安旅游景点推荐平台</h3>
+        <small class="text-muted">数据采集 -> 数据融合 -> 推荐生成 -> AI行程解释</small>
+      </div>
+      <div class="d-flex gap-2">
+        <button class="btn btn-primary" onclick="collectData()">1) 采集数据</button>
+        <button class="btn btn-success" onclick="buildPipeline()">2) 构建模型</button>
+      </div>
+    </div>
+
+    <div class="row g-3 mb-3">
+      <div class="col-md-2"><div class="card p-3"><div class="text-muted">景点总数</div><div id="kpiSpots" class="kpi">0</div></div></div>
+      <div class="col-md-2"><div class="card p-3"><div class="text-muted">特征样本</div><div id="kpiFeatures" class="kpi">0</div></div></div>
+      <div class="col-md-2"><div class="card p-3"><div class="text-muted">行为样本</div><div id="kpiBehavior" class="kpi">0</div></div></div>
+      <div class="col-md-3"><div class="card p-3"><div class="text-muted">平均评分</div><div id="kpiScore" class="kpi">0.000</div></div></div>
+      <div class="col-md-3"><div class="card p-3"><div class="text-muted">平均情感</div><div id="kpiSentiment" class="kpi">0.000</div></div></div>
+    </div>
+
+    <div class="row g-3 mb-3">
+      <div class="col-lg-6"><div class="card p-3"><h6>数据源分布</h6><div id="sourceChart"></div></div></div>
+      <div class="col-lg-6"><div class="card p-3"><h6>区域景点 Top10</h6><div id="districtChart"></div></div></div>
+    </div>
+
+    <div class="row g-3">
+      <div class="col-lg-6">
+        <div class="card p-3">
+          <h6 class="mb-3">推荐参数</h6>
+          <div class="row g-2">
+            <div class="col-md-4"><input id="userId" class="form-control" value="u1" placeholder="user_id"></div>
+            <div class="col-md-4"><input id="district" class="form-control" value="雁塔区" placeholder="偏好区域"></div>
+            <div class="col-md-4"><input id="topK" class="form-control" value="10" placeholder="top_k"></div>
+          </div>
+          <div class="mt-3 d-flex gap-2">
+            <button class="btn btn-outline-primary" onclick="getRecommend()">3) 获取推荐</button>
+            <button class="btn btn-outline-warning" onclick="getPlan()">4) 生成AI行程</button>
+          </div>
+          <div class="table-wrap mt-3">
+            <table class="table table-sm table-hover" id="recTable">
+              <thead><tr><th>景点</th><th>区域</th><th>综合分</th><th>内容分</th><th>协同分</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="col-lg-6">
+        <div class="card p-3">
+          <h6>系统日志 / AI行程输出</h6>
+          <pre id="output"></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const sourceChart = echarts.init(document.getElementById('sourceChart'));
+    const districtChart = echarts.init(document.getElementById('districtChart'));
+
+    async function fetchSummary() {
+      const res = await fetch('/dashboard/summary');
+      const data = await res.json();
+      const s = data.stats || {};
+      document.getElementById('kpiSpots').textContent = s.spot_count ?? 0;
+      document.getElementById('kpiFeatures').textContent = s.feature_count ?? 0;
+      document.getElementById('kpiBehavior').textContent = s.behavior_count ?? 0;
+      document.getElementById('kpiScore').textContent = Number(s.avg_score || 0).toFixed(3);
+      document.getElementById('kpiSentiment').textContent = Number(s.avg_sentiment || 0).toFixed(3);
+
+      sourceChart.setOption({
+        tooltip: { trigger: 'item' },
+        series: [{ type: 'pie', radius: ['30%', '65%'], data: data.source_distribution || [] }]
+      });
+
+      const d = data.district_top || [];
+      districtChart.setOption({
+        tooltip: { trigger: 'axis' },
+        xAxis: { type: 'value' },
+        yAxis: { type: 'category', data: d.map(x => x.name) },
+        series: [{ type: 'bar', data: d.map(x => x.value) }]
+      });
+    }
+
+    function writeOutput(obj) {
+      document.getElementById('output').textContent = JSON.stringify(obj, null, 2);
+    }
+
+    async function collectData() {
+      const res = await fetch('/collect/run', { method: 'POST' });
+      const data = await res.json();
+      writeOutput(data);
+    }
+
+    async function buildPipeline() {
+      const res = await fetch('/pipeline/build', { method: 'POST' });
+      const data = await res.json();
+      writeOutput(data);
+      await fetchSummary();
+    }
+
+    async function getRecommend() {
+      const userId = document.getElementById('userId').value;
+      const district = document.getElementById('district').value;
+      const topK = parseInt(document.getElementById('topK').value || '10');
+      const res = await fetch('/recommend', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ user_id: userId, top_k: topK, district: district || null })
+      });
+      const data = await res.json();
+      writeOutput(data);
+      const tbody = document.querySelector('#recTable tbody');
+      tbody.innerHTML = '';
+      (data.items || []).forEach(x => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${x.name || ''}</td><td>${x.district || ''}</td><td>${(x.final_score || 0).toFixed(3)}</td><td>${(x.content_score || 0).toFixed(3)}</td><td>${(x.cf_score || 0).toFixed(3)}</td>`;
+        tbody.appendChild(tr);
+      });
+    }
+
+    async function getPlan() {
+      const userId = document.getElementById('userId').value;
+      const district = document.getElementById('district').value;
+      const topK = parseInt(document.getElementById('topK').value || '10');
+      const res = await fetch('/ai/plan', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ user_id: userId, days: 2, budget: 1200, top_k: topK, district: district || null })
+      });
+      const data = await res.json();
+      writeOutput(data.ai_plan || data);
+    }
+
+    fetchSummary();
+    window.addEventListener('resize', () => {
+      sourceChart.resize();
+      districtChart.resize();
+    });
+  </script>
+</body>
+</html>
